@@ -184,7 +184,7 @@ CTESTS = tests/test_filter_type_switch tests/test_clock_wrap tests/test_sequence
          tests/test_note_output tests/test_midi_cc_param tests/test_midi_cc_output \
          tests/test_pcm_memory_preset tests/test_unison tests/test_wave_switch \
          tests/test_wavetable_ladder tests/test_single_breakpoint \
-         tests/test_parse_param_bounds tests/test_cv_trigger
+         tests/test_parse_param_bounds tests/test_cv_trigger tests/test_dynamics_example
 
 # Static pattern rules, so these win over the generic %.o: %.c above (which
 # would compile without -Isrc and fail to find amy.h).
@@ -193,6 +193,15 @@ $(addsuffix .o,$(CTESTS)): %.o: %.c $(HEADERS) src/patches.h
 
 $(CTESTS): %: %.o $(OBJECTS)
 	$(CC) $(CFLAGS) $(OBJECTS) $< -Wall $(LIBS) -o $@
+
+# The bus dynamics example (an Arduino sketch folder) is plain C: its test
+# links the example's object, built here so the sketch folder stays clean.
+DYN_EXAMPLE = examples/AMY_dynamics
+tests/amy_dynamics_example.o: $(DYN_EXAMPLE)/amy_dynamics.c $(DYN_EXAMPLE)/amy_dynamics.h $(HEADERS)
+	$(CC) $(CFLAGS) -Isrc -c $< -o $@
+tests/test_dynamics_example.o: CFLAGS += -I$(DYN_EXAMPLE)
+tests/test_dynamics_example: tests/amy_dynamics_example.o
+tests/test_dynamics_example: LIBS += tests/amy_dynamics_example.o
 
 ctest: $(CTESTS)
 	@for t in $(CTESTS); do echo "== $$t"; ./$$t || exit 1; done
