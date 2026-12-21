@@ -1,10 +1,9 @@
 name: Arduino CI
 
+# Throwaway branch: upstream's board matrix pointed at examples/AMY_dynamics.
 on:
   push:
-    branches: [ "main" ]
-  pull_request:
-    branches: [ "main" ]
+    branches: [ "ci/arduino-dynamics" ]
 
 jobs:
   compile:
@@ -12,7 +11,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
+        example: [ "SIDECHAIN", "DUCK" ]
+        board:
           - name: "ESP32-S3"
             fqbn: "esp32:esp32:esp32s3"
             platforms: |
@@ -34,14 +34,20 @@ jobs:
               - name: teensy:avr
                 source-url: https://www.pjrc.com/teensy/package_teensy_index.json
 
-    name: ${{ matrix.name }}
+    name: ${{ matrix.board.name }} / ${{ matrix.example }}
     steps:
       - uses: actions/checkout@v4
 
+      - name: Select the example
+        run: |
+          sed -i 's/^#define EXAMPLE EXAMPLE_SIDECHAIN$/#define EXAMPLE EXAMPLE_${{ matrix.example }}/' examples/AMY_dynamics/AMY_dynamics.ino
+          grep -n '^#define EXAMPLE EXAMPLE_${{ matrix.example }}$' examples/AMY_dynamics/AMY_dynamics.ino
+
       - uses: arduino/compile-sketches@v1
         with:
-          fqbn: ${{ matrix.fqbn }}
-          platforms: ${{ matrix.platforms }}
+          fqbn: ${{ matrix.board.fqbn }}
+          platforms: ${{ matrix.board.platforms }}
           sketch-paths: |
-            - examples/BillieJeanDrums
+            - examples/AMY_dynamics
           enable-deltas-report: false
+          enable-warnings-report: true
