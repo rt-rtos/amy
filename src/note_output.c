@@ -193,9 +193,8 @@ void note_output_all_off(uint8_t synth) {
     if (n->mode == NOTE_OUTPUT_CV_GATE) cv_output(n->gate_cv, 0);
 }
 
-// Queue a CV_GATE note for the event's playback time, as a note reaches an
-// osc: its note, then the velocity that plays it. The deltas name their synth
-// in delta.osc, as a bus-directed delta names its bus. All notes off has no
+// Queue a CV_GATE note for the event's playback time: its note, then the
+// velocity that plays it. delta.osc holds the synth. All notes off has no
 // note (NULL) and queues the velocity alone.
 // TODO: two deltas and a pending note, because a delta has room for one
 // target and one value and a note is a synth, a note and a velocity. An
