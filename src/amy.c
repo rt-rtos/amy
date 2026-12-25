@@ -1194,6 +1194,8 @@ uint8_t wave_kind_of_wave(uint16_t wave) {
 static void osc_release_allocs(struct synthinfo *psynth) {
     free(psynth->dist);
     psynth->dist = NULL;
+    free(psynth->comb);
+    psynth->comb = NULL;
     if (psynth->wave_kind == WAVE_KIND_KS) {
         free(psynth->ks_ring);
         psynth->ks_ring = NULL;
@@ -1294,10 +1296,11 @@ void reset_osc_params(struct synthinfo *psynth) {
     psynth->portamento_alpha = 0;
     psynth->resonance = 0.7f;
     psynth->filter_type = FILTER_NONE;
-    // Owned allocations (dist, ks_ring, stretch) are released by
+    // Owned allocations (dist, comb, ks_ring, stretch) are released by
     // osc_release_allocs() before a reset; here psynth may be uninitialized
     // (set_event_for_osc's empty_synth), so just drop the references.
     psynth->dist = NULL;
+    psynth->comb = NULL;
     psynth->wave_kind = WAVE_KIND_NONE;
     wave_kind_set_defaults(psynth);
     AMY_UNSET(psynth->chained_osc);
@@ -1430,6 +1433,7 @@ void alloc_osc(int osc, uint8_t *max_num_breakpoints) {
     }
     // Fresh memory: nothing owned yet, so reset_osc() has nothing to free.
     synth[osc]->dist = NULL;
+    synth[osc]->comb = NULL;
     synth[osc]->wave_kind = WAVE_KIND_NONE;
     reset_osc(osc);
     //fprintf(stderr, "alloc_osc %d (0x%lx) num_breakpoints %d,%d\n", osc, (long)synth[osc], synth[osc]->max_num_breakpoints[0], synth[osc]->max_num_breakpoints[1]);
@@ -1972,7 +1976,10 @@ void play_delta(struct delta *d) {
         // The kernels store different things in filter_delay (raw vs b0-scaled input
         // history, the phaser's allpass chain), so another type's state rings the
         // new filter.  Restart from rest on a type change.
-        if (synth[d->osc]->filter_type != d->data.i) reset_filter(d->osc);
+        if (synth[d->osc]->filter_type != d->data.i) {
+            reset_filter(d->osc);
+            if (d->data.i == FILTER_COMB) osc_comb_alloc(d->osc);
+        }
         synth[d->osc]->filter_type = d->data.i;
     }
     if (d->param >= DIST_CLIP_EN && d->param < DIST_MIX + NUM_COMBO_COEFS) play_dist_delta(d);
@@ -2265,6 +2272,8 @@ void play_delta(struct delta *d) {
 
                     // if there was a filter active for this voice, reset it
                     //if(synth[osc]->filter_type != FILTER_NONE) reset_filter(osc);
+                    // The comb's line holds the last note at its pitch, so that one does start empty.
+                    if (synth[osc]->filter_type == FILTER_COMB) reset_comb(osc);
                     // We no longer reset the phase here; instead, we reset phase when an oscillator falls silent.
                     // But if a trigger_phase is set, use that.
                     if (AMY_IS_SET(synth[osc]->trigger_phase) && !AMY_WAVE_IS_PCM(synth[osc]->wave)) {
@@ -2425,7 +2434,8 @@ void hold_and_modify(uint16_t osc) {
     msynth[osc]->last_logfreq = msynth[osc]->logfreq;
     float filter_logfreq = combine_controls(ctrl_inputs, synth[osc]->filter_logfreq_coefs);
     if (filter_logfreq < MIN_FILTER_LOGFREQ)  filter_logfreq = MIN_FILTER_LOGFREQ;
-    if (AMY_IS_SET(msynth[osc]->last_filter_logfreq)) {
+    // The comb is stable for any jump, and has to land on the pitch of a new note.
+    if (AMY_IS_SET(msynth[osc]->last_filter_logfreq) && synth[osc]->filter_type != FILTER_COMB) {
         #define MAX_DELTA_FILTER_LOGFREQ_DOWN 3.0f
         float last_logfreq = msynth[osc]->last_filter_logfreq;
         if (filter_logfreq < (last_logfreq - (MAX_DELTA_FILTER_LOGFREQ_DOWN / synth[osc]->resonance))) {

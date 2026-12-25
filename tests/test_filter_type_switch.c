@@ -90,7 +90,7 @@ static void test_switch(int from, int to) {
 }
 
 int main(void) {
-    int types[] = { FILTER_LPF, FILTER_BPF, FILTER_HPF, FILTER_LPF24, FILTER_NOTCH, FILTER_PHASER };
+    int types[] = { FILTER_LPF, FILTER_BPF, FILTER_HPF, FILTER_LPF24, FILTER_NOTCH, FILTER_PHASER, FILTER_COMB };
     int n = sizeof types / sizeof types[0];
     for (int i = 0; i < n; ++i)
         for (int j = 0; j < n; ++j)

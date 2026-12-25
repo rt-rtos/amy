@@ -349,6 +349,8 @@ Each oscillator has a distortion stage with three waveshapers: a soft clipper (`
 
 We support lowpass, bandpass and hipass filters in AMY. You can set `resonance` and `filter_freq` per oscillator. 
 
+`FILTER_COMB` is a short delay with feedback: peaks at every multiple of `filter_freq`, nulls halfway between. At low `resonance`, with an LFO on `filter_freq`, it is a flanger. At high `resonance` it rings at `filter_freq`, down to 65 Hz, so with the note coefficient at 1 it plays the pitch: `amy.send(osc=0, wave=amy.NOISE, filter_type=amy.FILTER_COMB, resonance=8, filter_freq='440,1', bp0='0,1,10,0,0,0')`. It rings on after a note-off, and holds its voice until it is quiet. Each osc that uses it allocates 4 KB.
+
 ## EQ & Volume
 
 You can set a synth-wide volume (in practice, 0-10), or set the EQ of the entire synths's output. 

@@ -348,6 +348,7 @@ enum coefs{
 #define FILTER_LPF24 4
 #define FILTER_NOTCH 5
 #define FILTER_PHASER 6
+#define FILTER_COMB 7
 // synth[].dist.stages bits - each stage toggles independently and enabled
 // stages stack in clip -> fold -> crush order.
 #define DIST_CLIP 1
@@ -836,6 +837,8 @@ typedef struct osc_dist {
     dist_state_t state;
 } osc_dist_t;
 
+typedef struct osc_comb osc_comb_t;  // FILTER_COMB's delay line and state, see filters.c.
+
 // Which member of synthinfo's wave-specific union is live (wave_kind).
 #define WAVE_KIND_NONE 0
 #define WAVE_KIND_ALGO 1
@@ -890,6 +893,7 @@ struct synthinfo {
     // timbral stage; on a SILENT chained-osc head it shapes the summed voice.
     // NULL until a DIST_* delta moves it off its defaults (osc_dist_alloc()).
     osc_dist_t *dist;
+    osc_comb_t *comb;  // FILTER_COMB's delay line, NULL until filter_type selects it. not in event.
     uint16_t chained_osc;
     uint16_t mod_source[NUM_MOD_SOURCES];
     uint8_t eg_type[MAX_BREAKPOINT_SETS];  // one of the ENVELOPE_ values
@@ -1736,6 +1740,8 @@ extern void dist_process_bus(uint16_t bus, SAMPLE *busbuf);
 extern void parametric_eq_process(uint16_t bus, SAMPLE *block);
 extern void parametric_eq_update(uint16_t bus);
 extern void reset_filter(uint16_t osc);
+extern void osc_comb_alloc(uint16_t osc);
+extern void reset_comb(uint16_t osc);
 extern void reset_parametric(uint16_t bus);
 extern float dsps_sqrtf_f32_ansi(float f);
 extern int8_t dsps_biquad_gen_lpf_f32(SAMPLE *coeffs, float f, float qFactor);

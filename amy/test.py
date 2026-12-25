@@ -1767,6 +1767,20 @@ class TestHPFHighBaseFreq(AmyTest):
     amy_send_at(time=400, synth=1, note=63, vel=0)
 
 
+class TestCombFilter(AmyTest):
+
+  def run(self):
+    # Noise bursts on a key-tracked comb play a tune..
+    amy_send_at(time=0, osc=0, wave=amy.NOISE, filter_type=amy.FILTER_COMB, resonance=8, filter_freq='440,1', bp0='0,1,20,0,0,0')
+    # ..and an LFO on a low-resonance one flanges a saw.
+    amy_send_at(time=0, osc=2, wave=amy.SINE, freq=2)
+    amy_send_at(time=0, osc=1, wave=amy.SAW_DOWN, mod_source=2, filter_type=amy.FILTER_COMB, resonance=1, filter_freq='400,0,0,0,0,1')
+    amy_send_at(time=50, osc=0, note=57, vel=4)
+    amy_send_at(time=250, osc=0, note=45, vel=4)
+    amy_send_at(time=450, osc=1, note=48, vel=1)
+    amy_send_at(time=850, osc=1, vel=0)
+
+
 class TestNotchFilter(AmyTest):
 
   def run(self):

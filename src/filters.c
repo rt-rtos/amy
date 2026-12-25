@@ -255,6 +255,62 @@ static AMY_IRAM_ATTR void dsps_phaser_f32_ansi(SAMPLE *block, int len, SAMPLE a,
     }
 }
 
+// Per-osc delay line and state for FILTER_COMB, allocated when the osc's
+// filter_type is first set to it (osc_comb_alloc()).  The line covers one
+// period of MIN_FILTER_LOGFREQ.  The runner writes whole blocks and does not
+// test for the wrap inside one, so the line has to be a multiple of a block.
+#define COMB_LEN_BITS 10
+#define COMB_LEN (1 << COMB_LEN_BITS)
+#if COMB_LEN_BITS < BLOCK_SIZE_BITS
+#error "COMB_LEN must be a whole number of blocks"
+#endif
+struct osc_comb {
+    SAMPLE line[COMB_LEN];
+    uint16_t next_in;   // Write index, always on a block boundary.
+    SAMPLE damp_state;  // One-pole lowpass in the feedback path.
+    float last_delay;   // Delay at the end of the last block, in samples; 0 = none yet.
+    SAMPLE peak;        // Largest value written on this pass over the line..
+    SAMPLE last_peak;   // ..and on the pass before.
+};
+
+#define COMB_MAX_FB 0.99f
+#define COMB_DAMP_BITS 3   // The damping pole, 2^-3..
+#define COMB_DAMP_DELAY (1.0f / ((1 << COMB_DAMP_BITS) - 1))  // ..and its delay at low frequencies, in samples.
+
+// Comb filter: feedback around a delay line read with linear interpolation,
+// both ends of the line in the output, in place on block:
+// H(z) = gain * 0.5 * (1 + z^-D) / (1 - fb z^-D), peaks at multiples of 1/D
+// and nulls halfway between.  phase is the read position as a fraction of the
+// line; step differs from one sample when D moves across the block.
+// The interpolation and the damping both average values from the line, so for
+// any movement of D no value in it exceeds gain * max|x| / (1 - fb).  With
+// gain = sqrt(1 - fb) and fb <= COMB_MAX_FB that is 10 * max|x|, inside s8.23
+// headroom, so no block-floating-point wrapper is needed.
+// len must not take next_in past the end of the line.
+static AMY_IRAM_ATTR void dsps_comb_f32_ansi(SAMPLE *block, int len, PHASOR phase, PHASOR step,
+                                             SAMPLE gain, SAMPLE fb, osc_comb_t *comb) {
+    const SAMPLE *line = comb->line;
+    SAMPLE *in = comb->line + comb->next_in;
+    SAMPLE w = comb->damp_state;
+    SAMPLE peak = comb->peak;
+    for (int i = 0; i < len; ++i) {
+        uint32_t base_index = INT_OF_P(phase, COMB_LEN_BITS);
+        SAMPLE frac = S_FRAC_OF_P(phase, COMB_LEN_BITS);
+        SAMPLE b = line[base_index];
+        SAMPLE c = line[(base_index + 1) & (COMB_LEN - 1)];
+        SAMPLE y0 = b + FILT_MUL_SS(c - b, frac);
+        w = y0 + SHIFTR(w - y0, COMB_DAMP_BITS);
+        SAMPLE x0 = FILT_MUL_SS(gain, block[i]) + FILT_MUL_SS(fb, w);
+        *in++ = x0;
+        phase = P_WRAPPED_SUM(phase, step);
+        block[i] = SHIFTR(x0 + y0, 1);
+        if (x0 < 0) x0 = -x0;
+        if (x0 > peak) peak = x0;
+    }
+    comb->damp_state = w;
+    comb->peak = peak;
+}
+
 #ifndef AMY_HAS_MUL64
 // On the RP2040 (and other ARMV6 platforms) we use block-floating-point)
 #define USE_BLOCK_FLOATING_POINT
@@ -1088,7 +1144,39 @@ SAMPLE block_denorm(SAMPLE* block, int len, int bits) {
     return block_norm(block, len, -bits);
 }
 
+static AMY_IRAM_ATTR SAMPLE comb_process(SAMPLE *block, uint16_t osc, SAMPLE max_val) {
+    osc_comb_t *comb = synth[osc]->comb;
+    if (comb == NULL) return max_val;  // Out of memory when the type was set.
+    if (max_val == 0 && comb->peak == 0 && comb->last_peak == 0) return 0;
+    AMY_PROFILE_START(FILTER_PROCESS)
+    // The damping's delay is part of the loop, so the line supplies the rest of the period.
+    float delay = (float)AMY_SAMPLE_RATE / freq_of_logfreq(msynth[osc]->filter_logfreq) - COMB_DAMP_DELAY;
+    if (!(delay > 2.0f)) delay = 2.0f;
+    if (delay > (float)(COMB_LEN - 2)) delay = (float)(COMB_LEN - 2);
+    float last_delay = (comb->last_delay == 0) ? delay : comb->last_delay;
+    // Ring time grows linearly with resonance: 0.51 is no feedback, 8.0 is fb = 0.98.
+    float fb = 1.0f - 0.15f / (0.15f + MAX(msynth[osc]->resonance - 0.51f, 0.0f));
+    if (fb > COMB_MAX_FB) fb = COMB_MAX_FB;
+    PHASOR phase = P_WRAPPED_SUM(I2P(comb->next_in, COMB_LEN_BITS), F2P(-last_delay / COMB_LEN));
+    PHASOR step = F2P((1.0f - (delay - last_delay) / AMY_BLOCK_SIZE) / COMB_LEN);
+    dsps_comb_f32_ansi(block, AMY_BLOCK_SIZE, phase, step, F2S(sqrtf(1.0f - fb)), F2S(fb), comb);
+    comb->last_delay = delay;
+    // The line can hold sound through whole blocks of silent output, so report
+    // the loudest value still in it, or the osc is stopped between two echoes.
+    max_val = MAX(comb->peak, comb->last_peak);
+    comb->next_in = (comb->next_in + AMY_BLOCK_SIZE) & (COMB_LEN - 1);
+    if (comb->next_in == 0) {
+        comb->last_peak = comb->peak;
+        comb->peak = 0;
+    }
+    AMY_PROFILE_STOP(FILTER_PROCESS)
+    return max_val;
+}
+
 AMY_IRAM_ATTR SAMPLE filter_process(SAMPLE * block, uint16_t osc, SAMPLE max_val) {
+
+    // Not a biquad, and its state is not in filter_delay.
+    if (synth[osc]->filter_type == FILTER_COMB) return comb_process(block, osc, max_val);
 
     SAMPLE coeffs[5];
 
@@ -1212,6 +1300,21 @@ void reset_filter(uint16_t osc) {
     // the LPF *and* the dc-blocking HPF at the same time.
     for(int i = 0; i < 2 * FILT_NUM_DELAYS; ++i) synth[osc]->filter_delay[i] = 0;
     synth[osc]->last_filt_norm_bits = 0;
+}
+
+
+// The comb's line, allocated on first use and cleared.  On OOM it stays NULL and
+// the osc plays unfiltered.
+void osc_comb_alloc(uint16_t osc) {
+    if (synth[osc]->comb == NULL)
+        synth[osc]->comb = (osc_comb_t *)malloc_caps(sizeof(osc_comb_t), amy_global.config.ram_caps_oscs);
+    if (synth[osc]->comb == NULL)
+        amy_oom("osc_comb_alloc: out of memory for osc %d\n", osc);
+    reset_comb(osc);
+}
+
+void reset_comb(uint16_t osc) {
+    if (synth[osc]->comb != NULL) memset(synth[osc]->comb, 0, sizeof(osc_comb_t));
 }
 
 
